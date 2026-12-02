@@ -39,7 +39,7 @@ export type Request = {
 
 type Label = { node: string; metres: number; previous?: Label; leg?: Leg };
 
-function legFor(arc: Arc, from: number): Leg {
+export function legFor(arc: Arc, from: number): Leg {
   const to = arc.direction === 'forward' ? 1 : 0;
   return { arc, fromFraction: from, toFraction: to,
     metres: Math.abs(to - from) * arc.edge.metres };

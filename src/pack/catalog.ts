@@ -9,8 +9,13 @@ export type Region = {
 };
 export type CatalogueEntry = Pick<Region, 'id' | 'revision' | 'name'>;
 
-function place(id: string, name: string, x: number, y: number, destination = false): Place {
-  return { id, name, x, y, destination };
+const minute = 60_000;
+/** The shared synthetic clock timeline (2025-06-16 10:00 UTC), also used by the app clock. */
+export const demoClock = Date.UTC(2025, 5, 16, 10);
+
+function place(id: string, name: string, x: number, y: number, destination = false,
+               extra: Partial<Place> = {}): Place {
+  return { id, name, x, y, destination, ...extra };
 }
 
 function segment(id: string, name: string, from: string, to: string, metres: number,
@@ -29,10 +34,16 @@ const riverside: Region = {
     place('station', 'Tram stop', 10, 88, true),
     place('foot', 'Foot of ramp', 38, 88),
     place('top', 'Upper landing', 70, 63),
-    place('library', 'Library', 110, 63, true),
+    place('library', 'Library', 110, 63, true, {
+      waitable: true,
+      waitNote: 'Library entrance waiting area beside the signal crossing',
+    }),
     place('meadow', 'Meadow bend', 26, 37),
     place('market', 'Market', 100, 16, true),
-    place('corner', 'Signal corner', 69, 28),
+    place('corner', 'Signal corner', 69, 28, false, {
+      waitable: true,
+      waitNote: 'Covered waiting refuge with a bench beside the crossing signal',
+    }),
     place('stairs', 'Canal landing', 110, 92),
   ],
   segments: [
@@ -41,7 +52,17 @@ const riverside: Region = {
     segment('library-walk', 'Library walk', 'top', 'library', 40),
     segment('meadow-walk', 'Meadow walk', 'station', 'meadow', 64, { slope: 3 }),
     segment('greenway', 'Greenway', 'meadow', 'corner', 53, { surface: 'firm', slope: 2 }),
-    segment('crossing', 'Library crossing', 'corner', 'library', 56, { crossing: 'signal' }),
+    segment('crossing', 'Library crossing', 'corner', 'library', 56, {
+      crossing: 'signal',
+      // The pedestrian signal is only phased during these half-open UTC windows.
+      // At the default 10:00 clock the 10:07 opening is the next usable phase;
+      // the 10:15 clock reading lands inside the 10:07–10:25 window.
+      signalWindows: [
+        { startsAt: demoClock - 40 * minute, endsAt: demoClock - 8 * minute },
+        { startsAt: demoClock + 7 * minute, endsAt: demoClock + 25 * minute },
+        { startsAt: demoClock + 60 * minute, endsAt: demoClock + 80 * minute },
+      ],
+    }),
     segment('market-walk', 'Market link', 'corner', 'market', 34, { slope: 3 }),
     segment('courtyard', 'Courtyard path', 'top', 'corner', 37, { surface: 'firm', slope: -2 }),
     segment('canal-path', 'Canal path', 'foot', 'stairs', 74, { surface: 'loose' }),

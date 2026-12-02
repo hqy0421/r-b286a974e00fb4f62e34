@@ -1,8 +1,22 @@
 export type Point = Readonly<{ x: number; y: number }>;
-export type Place = Point & { id: string; name: string; destination: boolean };
+export type Place = Point & {
+  id: string;
+  name: string;
+  destination: boolean;
+  /** A registered place where a traveller may safely stop and wait (e.g. a refuge). */
+  waitable?: boolean;
+  /** Optional human-readable description of the waiting facility. */
+  waitNote?: string;
+};
 export type Direction = 'forward' | 'reverse';
 export type Surface = 'paved' | 'firm' | 'loose';
 export type Crossing = 'none' | 'marked' | 'signal';
+/**
+ * A half-open operating window for a time-limited crossing signal, on the same
+ * absolute synthetic clock timeline as field observations: open when
+ * `startsAt <= at < endsAt` (epoch milliseconds UTC).
+ */
+export type SignalWindow = { startsAt: number; endsAt: number };
 export type Segment = {
   id: string;
   name: string;
@@ -15,6 +29,12 @@ export type Segment = {
   crossing: Crossing;
   broken: boolean;
   surveyedOn: string;
+  /**
+   * When present and non-empty on a `signal` crossing, the pedestrian signal is
+   * only open during these windows. Absent/empty means the signal is open at
+   * all times (the baseline behaviour).
+   */
+  signalWindows?: readonly SignalWindow[];
 };
 export type Arc = {
   edge: Segment;

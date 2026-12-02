@@ -34,6 +34,13 @@ export function validateRegion(raw: unknown): Region {
         !finite(place.x) || !finite(place.y) || typeof place.destination !== 'boolean') {
       throw new Error('Invalid or duplicate place.');
     }
+    if (typeof place.waitable !== 'undefined' && typeof place.waitable !== 'boolean') {
+      throw new Error('Invalid waiting place flag.');
+    }
+    if (typeof place.waitNote !== 'undefined' &&
+        (typeof place.waitNote !== 'string' || place.waitNote.trim().length === 0)) {
+      throw new Error('Invalid waiting place note.');
+    }
     places.set(place.id, place);
   }
   if ([...places.values()].filter(place => place.destination).length < 2) {
@@ -56,6 +63,18 @@ export function validateRegion(raw: unknown): Region {
         !Number.isFinite(Date.parse(edge.surveyedOn)) ||
         new Date(edge.surveyedOn).toISOString().slice(0, 10) !== edge.surveyedOn) {
       throw new Error('Invalid or duplicate segment.');
+    }
+    if (typeof edge.signalWindows !== 'undefined') {
+      if (!Array.isArray(edge.signalWindows)) throw new Error('Invalid signal operating windows.');
+      if (edge.crossing !== 'signal') throw new Error('Signal windows require a signal crossing.');
+      for (const window of edge.signalWindows) {
+        if (!window || !Number.isSafeInteger(window.startsAt) || !Number.isSafeInteger(window.endsAt) ||
+            window.endsAt <= window.startsAt ||
+            Math.abs(window.startsAt) > 8_640_000_000_000_000 ||
+            Math.abs(window.endsAt) > 8_640_000_000_000_000) {
+          throw new Error('Invalid signal operating window.');
+        }
+      }
     }
     segments.set(edge.id, edge);
   }

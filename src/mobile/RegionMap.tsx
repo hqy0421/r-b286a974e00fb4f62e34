@@ -47,9 +47,17 @@ export function RegionMap({ network, route, position, blocked }: {
           <Circle key={place.id} cx={place.x} cy={place.y}
             r={place.destination ? 2.7 : 1.5} fill={place.destination ? '#124d3d' : '#6a897a'} />
         ))}
+        {places.filter(place => place.waitable).map(place => (
+          <Circle key={'wait-' + place.id} cx={place.x} cy={place.y} r={3.6}
+            fill="#f0b429" stroke="#7a4d12" strokeWidth={1.1} />
+        ))}
         {places.filter(place => place.destination).map(place => (
           <MapText key={place.id} x={place.x} y={place.y - 4} fontSize={4.6} fontWeight="bold"
             fill="#152e27" textAnchor={place.x > lowX + width / 2 ? 'end' : 'start'}>{place.name}</MapText>
+        ))}
+        {places.filter(place => place.waitable).map(place => (
+          <MapText key={'wait-label-' + place.id} x={place.x} y={place.y + 7.4} fontSize={3.6}
+            fontWeight="bold" fill="#7a4d12" textAnchor="middle">Wait</MapText>
         ))}
         {positionPoint && <Circle cx={positionPoint.x} cy={positionPoint.y} r={3.5}
           fill="#1754a2" stroke="#fff" strokeWidth={1.2} />}

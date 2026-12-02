@@ -5,8 +5,9 @@ import { RegionSource, type Region } from '../pack/catalog';
 import { InstalledRegions, toNetwork } from '../pack/installed';
 import { FieldLog, forRegion, type Observation } from '../field/observations';
 import { active, profiles } from '../rules/passability';
-import { begin, preview, relocate, resume, type Guidance } from '../journey/session';
-import type { RouteResult } from '../journey/route';
+import { formatDurationMs, formatUtcClock } from '../rules/signals';
+import { begin, previewTimed, relocate, resumeTimed, type Guidance } from '../journey/session';
+import type { TimedRouteResult, WaitStep } from '../journey/timed';
 import { RegionMap } from './RegionMap';
 
 const source = new RegionSource();
@@ -36,15 +37,36 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
   return <View style={styles.card}><Text accessibilityRole="header" style={styles.heading}>{title}</Text>{children}</View>;
 }
 
-function RouteDetails({ result, region }: { result: RouteResult; region: Region }) {
+function WaitCard({ wait }: { wait: WaitStep }) {
+  return (
+    <View style={styles.waitCard}>
+      <Text accessibilityLiveRegion="polite" style={styles.waitTitle}>
+        {'Wait ' + formatDurationMs(wait.waitMs) + ' at ' + wait.placeName}
+      </Text>
+      <Text style={styles.waitBody}>
+        {wait.waitNote ? wait.waitNote + '. ' : ''}
+        {'The ' + wait.edgeName + ' signal opens at ' + formatUtcClock(wait.openAt) +
+          ' UTC and stays open until ' + formatUtcClock(wait.closeAt) + ' UTC.'}
+      </Text>
+    </View>
+  );
+}
+
+function RouteDetails({ result, region }: { result: TimedRouteResult; region: Region }) {
   if (result.kind === 'unavailable') {
     const message = {
       location: 'Position unavailable. Use a usable location sample to resume.',
       'blocked-position': 'Stopped at the current segment. No allowed way off this segment is confirmed.',
       disconnected: 'No route meets the selected conditions.',
+      waiting: 'No route fits the signal windows within your maximum wait at a safe stopping place.',
     }[result.cause];
     return <View style={styles.stack}>
       <Text accessibilityLiveRegion="polite" style={styles.warning}>{message}</Text>
+      {result.gateFailures.map((failure, index) => (
+        <Text key={failure.code + ':' + failure.edgeId + ':' + index} style={styles.body}>
+          {failure.message}
+        </Text>
+      ))}
       {result.blocked.map(({ arc, reasons }) => (
         <Text key={arc.edge.id + '/' + arc.direction} style={styles.body}>
           {arc.edge.name} toward {region.places.find(place => place.id === arc.to)?.name ?? arc.to}
@@ -56,9 +78,17 @@ function RouteDetails({ result, region }: { result: RouteResult; region: Region 
   return <View style={styles.stack}>
     <Text accessibilityLiveRegion="polite" style={styles.summary}>
       {result.legs.length ? Math.round(result.metres) + ' m remaining' : 'At the destination'}
+      {' · arrive ' + formatUtcClock(result.arrivedAt) + ' UTC'}
     </Text>
+    {result.waitMs > 0 && (
+      <Text style={styles.waitTotal}>
+        {'Total waiting ' + formatDurationMs(result.waitMs) + ' · your limit ' +
+          formatDurationMs(result.maxWaitMs)}
+      </Text>
+    )}
     {result.legs.map(({ arc, metres, fromFraction }, i) => (
       <View key={arc.edge.id + '/' + i} style={styles.leg}>
+        {result.waits.filter(wait => wait.legIndex === i).map(wait => <WaitCard key={wait.id} wait={wait} />)}
         <Text style={styles.label}>{arc.edge.name} · {Math.round(metres)} m</Text>
         <Text style={styles.body}>
           {fromFraction > 0 && fromFraction < 1 ? 'From current position toward ' : 'Toward '}
@@ -69,6 +99,13 @@ function RouteDetails({ result, region }: { result: RouteResult; region: Region 
           {arc.edge.crossing === 'none' ? 'Path' : arc.edge.crossing === 'signal' ? 'Signal crossing' : 'Marked crossing'}
           {' · survey '}{arc.edge.surveyedOn}
         </Text>
+        {arc.edge.signalWindows && arc.edge.signalWindows.length > 0 && (
+          <Text style={styles.signalWindows}>
+            {'Signal open ' + arc.edge.signalWindows
+              .map(window => formatUtcClock(window.startsAt) + '–' + formatUtcClock(window.endsAt))
+              .join(' · ') + ' UTC'}
+          </Text>
+        )}
       </View>
     ))}
   </View>;
@@ -90,6 +127,7 @@ export default function App() {
   const [edgeId, setEdgeId] = useState('');
   const [note, setNote] = useState('');
   const [windowMinutes, setWindowMinutes] = useState(30);
+  const [maxWaitMinutes, setMaxWaitMinutes] = useState(10);
   const writeInProgress = useRef(false);
 
   const region = regions.find(item => item.id === regionId);
@@ -98,9 +136,10 @@ export default function App() {
   const destinations = region?.places.filter(place => place.destination) ?? [];
   const observations = region ? forRegion(records, region) : [];
   const activeIds = new Set(observations.filter(row => active(row, at)).map(row => row.edgeId));
-  const result = region && network ? (
-    guidance ? resume(region, network, guidance, profile, records, at) :
-      origin && destination ? preview(region, network, origin, destination, profile, records, at) : undefined
+  const timing = { maxWaitMs: maxWaitMinutes * minute };
+  const result: TimedRouteResult | undefined = region && network ? (
+    guidance ? resumeTimed(region, network, guidance, profile, records, at, timing) :
+      origin && destination ? previewTimed(region, network, origin, destination, profile, records, at, timing) : undefined
   ) : undefined;
 
   function selectRegion(next?: Region) {
@@ -228,7 +267,7 @@ export default function App() {
               <RegionMap network={network} route={result?.kind === 'route' ? result : undefined}
                 position={position} blocked={activeIds} />
               <View style={styles.row}>
-                <Text style={styles.muted}>Green route · blue location · dashed closure</Text>
+                <Text style={styles.muted}>Green route · blue location · amber wait spot · dashed closure</Text>
                 <Text style={styles.muted}>{new Date(at).toISOString().slice(11, 16)} UTC sample time</Text>
               </View>
               <Action label="Advance sample clock by 15 minutes" disabled={busy} onPress={() => setAt(at + 15 * minute)} />
@@ -251,6 +290,16 @@ export default function App() {
               <View style={styles.row}>{profiles.map(item =>
                 <Action key={item.id} label={item.label} selected={item.id === profileId} disabled={busy}
                   onPress={() => setProfileId(item.id)} />)}</View>
+              <Text style={styles.label}>Maximum wait at a safe stopping place</Text>
+              <View style={styles.row}>{[5, 10, 15].map(waitMinutes =>
+                <Action key={waitMinutes} label={waitMinutes + ' min'}
+                  selected={maxWaitMinutes === waitMinutes} disabled={busy}
+                  onPress={() => setMaxWaitMinutes(waitMinutes)} />)}</View>
+              <Text style={styles.muted}>
+                Signal crossings with operating windows only insert a wait at an amber marked waiting place,
+                and no single wait exceeds this limit. Moving the location sample or the sample clock recomputes
+                the remaining waits and arrival time, and routes that would miss the window are avoided.
+              </Text>
               {result && <RouteDetails result={result} region={region} />}
               {guidance ? <Action label="End walk" disabled={busy} onPress={() => setGuidance(null)} /> :
                 result?.kind === 'route' && result.legs.length > 0 &&
@@ -330,6 +379,12 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.75 },
   summary: { fontSize: 17, fontWeight: '800', color: '#165440' },
   warning: { fontSize: 15, lineHeight: 21, fontWeight: '700', color: '#863a29' },
+  waitTotal: { fontSize: 14, fontWeight: '700', color: '#7a4d12' },
+  waitCard: { backgroundColor: '#fdf2dc', borderColor: '#e0b36a', borderWidth: 1,
+    borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, gap: 3 },
+  waitTitle: { fontSize: 15, fontWeight: '800', color: '#7a4d12' },
+  waitBody: { fontSize: 13, lineHeight: 18, color: '#5f4413' },
+  signalWindows: { fontSize: 12, lineHeight: 17, color: '#456054', marginTop: 2 },
   leg: { borderTopWidth: 1, borderColor: '#dbe4d9', paddingVertical: 8, gap: 3 },
   input: { padding: 10, borderColor: '#aebfb3', borderWidth: 1, borderRadius: 10,
     color: '#253c32', minHeight: 44, fontSize: 15 },
